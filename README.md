@@ -64,7 +64,7 @@ Notes on the fork itself (build, structure) are in [`vscode-structure-notes.md`]
 
 ## Status
 
-A Final Year Project (COMSATS University Islamabad, Lahore Campus) growing into a product. FYP-2 freeze tag: `v1.0-fyp2`; current work: `ide-benchmarking`, released as `v0.1.x` with the engine (latest v0.1.10, 16 Nov 2026). Installer: [nexora.visionscraft.tech/download](https://nexora.visionscraft.tech/download).
+A Final Year Project (COMSATS University Islamabad, Lahore Campus) growing into a product. FYP-2 freeze tag: `v1.0-fyp2`; current work: `ide-benchmarking`, released as `v0.1.x` with the engine (latest v0.1.11, 18 Nov 2026; merged into `main` on 24 Nov 2026). Installer: [nexora.visionscraft.tech/download](https://nexora.visionscraft.tech/download).
 
 **Team:** Muhammad Atif (SP23-BAI-031), Talha Asif (SP23-BAI-042). **Supervisor:** Dr. Muhammad Shahid Bhatti.
 
