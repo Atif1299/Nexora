@@ -11,6 +11,9 @@ import type { BackendConfig } from '../backendClient';
  */
 export const STRICT_BACKEND = true;
 
+/** The engine's record of a fallback: `requested` failed with `reason`, `used` answered. */
+export type ModelSwitch = { requested: string; used: string; reason: string };
+
 export type SSEEvent = {
 	type: string;
 	content?: string;
@@ -24,6 +27,8 @@ export type SSEEvent = {
 	cost_usd?: number;
 	/** chat/stream "remembered": the project fact this message just saved. */
 	value?: string;
+	/** "done": the model asked for failed and another one answered (never a silent switch). */
+	model_switch?: ModelSwitch;
 	/** agent "tool_delta": the next piece of an edit tool call's JSON arguments. */
 	index?: number;
 	name?: string;

@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { promises as fs } from 'fs';
 import { getBackendClient, type AgentMessage, type AgentTurnResponse, type ToolCall, type AgentMode, type TranscriptRound } from './services/backendClient';
-import { RequestCancelledError, isRequestCancelled } from './services/backend/transport';
+import { RequestCancelledError, isRequestCancelled, type ModelSwitch } from './services/backend/transport';
 import { getChatWebviewHtml } from './webview/chat';
 import type { ChatActivityItem, ChatInitialState, ChatPage, ChatSessionSummary, ContextTag, RunMode, WebviewInboundMessage } from './webview/chat/types';
 import { getOrchestrationWebSocket, type WebSocketMessage } from './services/websocketClient';
@@ -127,6 +127,8 @@ type InFlightReply = {
 	controller: AbortController;
 	signal: AbortSignal;
 	isCancelled: () => boolean;
+	/** Model switches already shown for this reply, so an agent loop says each one once. */
+	modelNotes?: Set<string>;
 };
 
 export class ChatPanelProvider implements vscode.WebviewViewProvider {
@@ -957,6 +959,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 				}
 				this._postToWebviews({ type: 'finishMessage' });
 				finished = true;
+				this._postModelNote(ev.model_switch, reply);
 			} else if (ev.type === 'model_unavailable') {
 				const failed = (ev.model || llmModel || 'unknown').trim();
 				throw new ModelUnavailableSignal(failed);
@@ -972,6 +975,26 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 			this._postToWebviews({ type: 'finishMessage' });
 		}
 		return assembled;
+	}
+
+	/**
+	 * Say under the reply that another model answered, and why. A fallback the user
+	 * cannot see makes every later answer, cost and measurement look like the model
+	 * they picked.
+	 */
+	private _postModelNote(modelSwitch: ModelSwitch | undefined, reply?: InFlightReply): void {
+		if (!modelSwitch || !modelSwitch.used) {
+			return;
+		}
+		const key = `${modelSwitch.requested}>${modelSwitch.used}`;
+		if (reply) {
+			reply.modelNotes = reply.modelNotes || new Set<string>();
+			if (reply.modelNotes.has(key)) {
+				return;
+			}
+			reply.modelNotes.add(key);
+		}
+		this._postToWebviews({ type: 'modelNote', modelSwitch });
 	}
 
 	private async _consumeStreamedAgentTurn(
@@ -1029,6 +1052,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 					if (ev.model_used) {
 						modelUsed = ev.model_used;
 					}
+					this._postModelNote(ev.model_switch, reply);
 					if (ev.usage) {
 						usagePromptTokens = ev.usage.prompt_tokens || 0;
 						usageCompletionTokens = ev.usage.completion_tokens || 0;

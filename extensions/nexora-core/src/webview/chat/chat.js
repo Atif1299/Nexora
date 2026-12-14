@@ -1717,6 +1717,29 @@
 		messages.scrollTop = messages.scrollHeight;
 	}
 
+	/** One line saying which model answered when the one asked for failed. */
+	function modelSwitchText(sw, verb) {
+		const reason = String(sw.reason || '').trim();
+		return verb + ' by ' + String(sw.used || '') + ' because ' + String(sw.requested || 'the chosen model')
+			+ ' failed' + (reason ? ': ' + reason : '.');
+	}
+
+	/**
+	 * The model the user picked failed and the engine answered with another one.
+	 * Said under the reply, so a switch is never silent.
+	 */
+	function addModelNote(sw) {
+		if (!sw || !sw.used || !messages) {
+			return;
+		}
+		const row = document.createElement('div');
+		row.className = 'nx-memoryNote nx-modelNote';
+		row.innerHTML = '<span class="nx-memoryNoteIcon" aria-hidden="true"></span>'
+			+ '<span class="nx-memoryNoteText">' + escapeHtml(modelSwitchText(sw, 'Answered')) + '</span>';
+		messages.appendChild(row);
+		messages.scrollTop = messages.scrollHeight;
+	}
+
 	function appendToken(content) {
 		const chunk = String(content || '');
 		if (!chunk) {
@@ -2301,6 +2324,14 @@
 			</div>
 		`;
 		card.appendChild(header);
+
+		// Planning fell back to another model: the steps below came from it.
+		(Array.isArray(plan.model_switches) ? plan.model_switches : []).forEach((sw) => {
+			const note = document.createElement('div');
+			note.className = 'nx-planUndoNote nx-planModelNote';
+			note.textContent = modelSwitchText(sw, 'Planned');
+			card.appendChild(note);
+		});
 
 		// Said once, in words, instead of a red badge shouting on every step.
 		if (noUndo > 0) {
@@ -3434,6 +3465,10 @@
 
 			case 'memoryNote':
 				addMemoryNote(data.value);
+				break;
+
+			case 'modelNote':
+				addModelNote(data.modelSwitch);
 				break;
 
 			case 'composerSettings':
