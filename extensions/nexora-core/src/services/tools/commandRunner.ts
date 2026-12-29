@@ -47,6 +47,8 @@ const CAPTURE_TAIL_CHARS = 256 * 1024;
 
 export const DEFAULT_TIMEOUT_MS = 120_000;
 export const MAX_TIMEOUT_MS = 600_000;
+/** Stopping what a Git Bash command started takes well under a second; this only bounds a hang. */
+const GROUP_STOP_TIMEOUT_MS = 4_000;
 /** A command silent for this long before a timeout was probably waiting for input. */
 const IDLE_NOTE_MS = 60_000;
 const BACKGROUND_FIRST_LOOK_MS = 3_000;
@@ -248,6 +250,8 @@ interface PreparedCommand {
 	args: string[];
 	verbatim: boolean;
 	cleanup: () => void;
+	/** Git Bash on Windows: the script writes its process group id here (see stopGroups). */
+	groupFile?: string;
 }
 
 function prepare(shell: AgentShell, command: string, marker?: string): PreparedCommand {
@@ -290,12 +294,23 @@ function prepare(shell: AgentShell, command: string, marker?: string): PreparedC
 		body.push(`printf '\\n%s%s\\n' '${marker}' "$( (pwd -W) 2>/dev/null || pwd )"`);
 	}
 	body.push('exit $__nx_ec', '');
+	const windows = process.platform === 'win32';
+	if (windows) {
+		body.unshift('echo $$ > "$0.group"');
+	}
 	const file = tempScript('.sh', body.join('\n'));
+	const groupFile = windows ? `${file}.group` : undefined;
 	return {
 		file: shell.path,
-		args: [process.platform === 'win32' ? file.replace(/\\/g, '/') : file],
+		args: [windows ? file.replace(/\\/g, '/') : file],
 		verbatim: false,
-		cleanup: () => removeFile(file)
+		cleanup: () => {
+			removeFile(file);
+			if (groupFile) {
+				removeFile(groupFile);
+			}
+		},
+		groupFile
 	};
 }
 
@@ -310,6 +325,35 @@ function removeFile(file: string): void {
 		fs.unlinkSync(file);
 	} catch {
 		// already gone
+	}
+}
+
+function readGroup(file: string | undefined): string | undefined {
+	try {
+		const group = file ? fs.readFileSync(file, 'utf8').trim() : '';
+		return /^[1-9]\d*$/.test(group) ? group : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Stop everything a Git Bash command started. Git Bash starts programs in a way that
+ * breaks Windows' parent links, so `taskkill /t` on the shell misses `npm run dev`: the
+ * server stayed up, kept its port, and the next start failed with "address in use".
+ * Git Bash's own `ps` still knows the group, and each member's Windows id.
+ * `wait` is for shutdown: helpers started without it die with the extension host.
+ */
+function stopGroups(bash: string, groups: string[], wait: boolean): void {
+	if (groups.length === 0) {
+		return;
+	}
+	const script = `ids=$(ps | awk -v groups=" ${groups.join(' ')} " '{ sub(/^[A-Z]/, " ") } index(groups, " " $3 " ") { print $4 }'); for id in $ids; do taskkill //F //T //PID $id; done`;
+	const options = { windowsHide: true, timeout: GROUP_STOP_TIMEOUT_MS, env: agentProcessEnv(process.env, false) };
+	if (wait) {
+		cp.spawnSync(bash, ['-c', script], { ...options, stdio: 'ignore' });
+	} else {
+		cp.execFile(bash, ['-c', script], options, () => undefined);
 	}
 }
 
@@ -390,6 +434,9 @@ interface Spawned {
 	startedAt: number;
 	/** Stop the process tree and settle `done` within the grace period. */
 	stop: () => void;
+	/** The Git Bash process group, while the command runs. */
+	group: () => string | undefined;
+	shellPath: string;
 }
 
 function spawnShell(shell: AgentShell, command: string, cwd: string, marker: string | undefined, onOutput?: (chunk: string) => void): Spawned {
@@ -431,7 +478,12 @@ function spawnShell(shell: AgentShell, command: string, cwd: string, marker: str
 		});
 		child.on('close', (code) => finish(code));
 	});
+	const group = () => readGroup(prepared.groupFile);
 	const stop = () => {
+		const running = group();
+		if (running) {
+			stopGroups(shell.path, [running], false);
+		}
 		killTree(child);
 		// Git Bash children are not always reached by taskkill /t, and one that
 		// keeps our output pipe open would hold 'close' back until it ends on
@@ -442,7 +494,7 @@ function spawnShell(shell: AgentShell, command: string, cwd: string, marker: str
 			finish(child.exitCode);
 		}, KILL_GRACE_MS);
 	};
-	return { child, capture, done, startedAt, stop };
+	return { child, capture, done, startedAt, stop, group, shellPath: shell.path };
 }
 
 function splitMarker(output: string, marker: string): { output: string; cwd?: string } {
@@ -613,7 +665,13 @@ export class BackgroundJobs {
 		return { job: info };
 	}
 
+	/** For shutdown: returns once Git Bash groups are really stopped, so no server outlives Nexora. */
 	stopAll(): void {
+		const running = [...this.jobs.values()].filter((job) => job.status === 'running');
+		for (const shellPath of new Set(running.map((job) => job.run.shellPath))) {
+			const groups = running.filter((job) => job.run.shellPath === shellPath).map((job) => job.run.group());
+			stopGroups(shellPath, groups.filter((g): g is string => !!g), true);
+		}
 		for (const job of this.jobs.values()) {
 			if (job.status === 'running') {
 				job.status = 'stopped';

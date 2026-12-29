@@ -203,11 +203,14 @@ function resolveBinary(binary: string): Promise<string | undefined> {
 				resolve(undefined);
 				return;
 			}
-			const first = String(stdout || '')
+			const found = String(stdout || '')
 				.split(/\r?\n/)
 				.map((l) => l.trim())
-				.filter(Boolean)[0];
-			resolve(first || undefined);
+				.filter(Boolean);
+			// npm installs a Unix script `claude` beside `claude.cmd`, and `where` lists the
+			// script first. Windows cannot start it ("spawn ENOENT").
+			const runnable = process.platform === 'win32' ? found.find((f) => /\.(exe|cmd|bat)$/i.test(f)) : undefined;
+			resolve(runnable || found[0]);
 		});
 	});
 }
