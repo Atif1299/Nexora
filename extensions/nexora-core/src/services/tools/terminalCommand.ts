@@ -244,6 +244,24 @@ async function confirmCommand(
 	});
 }
 
+const SERVER_COMMAND = new RegExp([
+	'(npm|pnpm|yarn|bun)\\s+(run\\s+)?(dev|start|serve|preview)\\b',
+	'(npx\\s+)?(nodemon|next\\s+(dev|start)|vite(\\s+(dev|serve|preview))?(\\s+--?\\S.*)?$|http-server|serve\\b)',
+	'node\\s+(--?\\S+\\s+)*(\\S*/)?server\\S*\\.[cm]?js\\b',
+	'(python3?|py)\\s+-m\\s+(http\\.server|uvicorn|flask\\s+run)\\b',
+	'(python3?|py)\\s+\\S*manage\\.py\\s+runserver\\b',
+	'(uvicorn|flask\\s+run)\\b'
+].map((p) => `^(?:${p})`).join('|'), 'i');
+
+/**
+ * True when the command ends by starting a server. Run in the foreground it never returns, so
+ * the agent sat until the timeout killed the server it had just started.
+ */
+export function startsServer(command: string): boolean {
+	const last = command.trim().replace(/\s*&$/, '').split(/&&|\|\||[;\n]|&(?![>\d])/).pop() || '';
+	return !/\|/.test(last) && SERVER_COMMAND.test(last.trim().replace(/^(?:\w+=\S+\s+)+/, ''));
+}
+
 function isLongRunningCommand(command: string): boolean {
 	return /\b(npm|pnpm|yarn|bun)\s+(install|ci|add|update)\b/i.test(command)
 		|| /\bpip(?:3)?\s+install\b/i.test(command)
@@ -331,8 +349,9 @@ export async function runTerminalCommandTool(
 	const ticker = setInterval(() => emit('running', lastLines(live, PREVIEW_LINE_COUNT)), PROGRESS_INTERVAL_MS);
 
 	try {
-		if (options?.background) {
-			const started = await background.start(shell, command, startCwd, onOutput);
+		if (options?.background || startsServer(command)) {
+			// A trailing `&` would hide the server from the job that has to stop it later.
+			const started = await background.start(shell, command.trim().replace(/\s*&$/, ''), startCwd, onOutput);
 			clearInterval(ticker);
 			if (isJobError(started)) {
 				view.end(started.error);

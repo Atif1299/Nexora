@@ -51,6 +51,8 @@ type ChatMode = 'chat' | 'ask' | 'plan' | 'execute' | 'agent';
 
 /** Empty model replies in a row that the agent loop asks about again before it stops. */
 const MAX_EMPTY_REPLIES = 2;
+/** How often one run is sent back to work because its own checklist is not done. */
+const MAX_UNFINISHED_REPLIES = 5;
 const FIRST_RUN_DISMISSED_KEY = 'nexora.firstRunKeyCardDismissed';
 const FIRST_RUN_PROVIDERS = ['openai', 'anthropic', 'gemini', 'openrouter'] as const;
 const SESSION_RAIL_WIDTH_KEY = 'nexora.sessionRailWidth';
@@ -4304,6 +4306,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 		const subagent = options?.subagent;
 		let stopContinuations = 0;
 		let emptyReplies = 0;
+		let unfinishedReplies = 0;
+		let openTodos: string[] = [];
 		const emit = (items: ChatActivityItem[]) => subagent ? subagent.onActivity(items) : this._emitChatActivity(items);
 		// A subagent shares the main agent's command folder, so it does not reset it.
 		if (!subagent) {
@@ -4405,6 +4409,23 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 				} else {
 					emptyReplies = 0;
 				}
+				// Models also stop in the middle of a build. Their own checklist says so.
+				if (openTodos.length > 0) {
+					if (unfinishedReplies < MAX_UNFINISHED_REPLIES) {
+						unfinishedReplies++;
+						if (response.content) {
+							messages.push({ role: 'assistant', content: response.content });
+						}
+						messages.push({
+							role: 'user',
+							content: `Your checklist still has open items: ${openTodos.join('; ')}. Continue with them now. If an item is already done or no longer needed, update the list with todo_write and then give the final answer. If you cannot go on without the user, say exactly what you need.`
+						});
+						continue;
+					}
+					if (options?.outcome) {
+						options.outcome.unfinished = true;
+					}
+				}
 				// The user's Stop hooks may send the main agent back to work (not a subagent).
 				if (!subagent && stopContinuations < MAX_STOP_CONTINUATIONS) {
 					const stop = await this._runHooks('Stop', { stop_hook_active: stopContinuations > 0, last_message: response.content || '' }, sessionId);
@@ -4434,7 +4455,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
 				const executed = await executeToolCalls(response.tool_calls, workspacePath, {
 					cancellationToken: this._cancellationTokenFromReply(reply),
-					onTodos: (todos) => this._postToWebviews({ type: 'todoUpdate', todos }),
+					onTodos: (todos) => {
+						openTodos = todos.filter((t) => t.status !== 'completed').map((t) => t.content);
+						this._postToWebviews({ type: 'todoUpdate', todos });
+					},
 					// Depth 1: a subagent cannot start another one.
 					runSubagent: subagent ? undefined : (call) => this._runSubagent(call, {
 						workspaceId, workspacePath, mode, reply, model: activeModel, modifiedFiles, costOut: options?.costOut

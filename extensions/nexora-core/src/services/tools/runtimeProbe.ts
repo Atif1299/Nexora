@@ -366,6 +366,10 @@ export function runtimesForPrompt(report: RuntimeReport): Record<string, unknown
 /** Failures that stop an app from being built or shown, and the way past each one. */
 const BUILD_FAILURES: Array<{ pattern: RegExp; hint: string }> = [
 	{
+		pattern: /could not determine executable to run/i,
+		hint: 'The installed version of this package has no such command. Tailwind 4 removed `tailwindcss init`: install @tailwindcss/vite, add its plugin to vite.config, put `@import "tailwindcss";` in the CSS instead of the @tailwind lines, and delete the tailwind and postcss config files. For another package, read its current setup guide.'
+	},
+	{
 		pattern: /docker_?engine|docker daemon|docker API at/i,
 		hint: 'Docker\'s engine is not running, so no docker command can work now. Do not retry. Run the app directly on this PC instead, with SQLite as the database, unless the user asked for Docker; then ask them to start Docker Desktop.'
 	},
