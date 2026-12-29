@@ -20,7 +20,7 @@ import {
 	runCommand,
 	truncateMiddle
 } from './commandRunner';
-import { ensureRuntimeProbe, noteCommandRan, notFoundHint } from './runtimeProbe';
+import { ensureRuntimeProbe, noteCommandRan, failureHint } from './runtimeProbe';
 
 /** Installs get the full ten minutes without the model having to ask. */
 const LONG_TIMEOUT_MS = MAX_TIMEOUT_MS;
@@ -342,7 +342,7 @@ export async function runTerminalCommandTool(
 			const { job, output } = started;
 			const running = job.status === 'running';
 			noteCommandRan(workspaceRoot, command);
-			const bgHint = running ? undefined : notFoundHint(command, output, job.exitCode, runtimes);
+			const bgHint = running ? undefined : failureHint(command, output, job.exitCode, runtimes);
 			view.end(running ? `started in the background as ${job.id}` : `exited ${job.exitCode}`);
 			emit(running || job.exitCode === 0 ? 'succeeded' : 'failed', lastLines(output, PREVIEW_LINE_COUNT), job.exitCode ?? undefined);
 			return {
@@ -363,7 +363,7 @@ export async function runTerminalCommandTool(
 		const result = await runCommand({ shell, command, cwd: startCwd, timeoutMs: effectiveTimeout, signal: controller.signal, onOutput });
 		clearInterval(ticker);
 		noteCommandRan(workspaceRoot, command);
-		const hint = notFoundHint(command, result.output, result.exitCode, runtimes);
+		const hint = failureHint(command, result.output, result.exitCode, runtimes);
 
 		let endCwd = result.finalCwd ?? startCwd;
 		let cwdNote: string | undefined;

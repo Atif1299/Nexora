@@ -169,7 +169,22 @@ async function probeTool(name: string, env: NodeJS.ProcessEnv): Promise<ToolStat
 		return undefined;
 	}
 	const result = await runForVersion(file, VERSION_ARGS[name] || ['--version'], env);
-	return classify(name, file, result.code, result.output);
+	const status = classify(name, file, result.code, result.output);
+	if (name === 'docker' && status.ok) {
+		// The docker command answers --version with its engine off, so ask the engine itself.
+		const engine = await runForVersion(file, ['info', '--format', '{{.ServerVersion}}'], env);
+		if (!dockerEngineAnswers(engine.code, engine.output)) {
+			return { name, ok: false, path: file, problem: DOCKER_OFF };
+		}
+	}
+	return status;
+}
+
+const DOCKER_OFF = 'installed, but its engine is not running';
+
+/** `docker info` can print an error and still exit 0, so a version number is required too. */
+export function dockerEngineAnswers(code: number, output: string): boolean {
+	return code === 0 && /^\d+\.\d+/.test(firstLine(output));
 }
 
 function venvPythonPath(root: string): string | undefined {
@@ -224,6 +239,9 @@ export function adviceFor(report: Pick<RuntimeReport, 'tools' | 'venvPython' | '
 		notes.push(uv
 			? 'Tests: pytest is not installed; run `uv run --with pytest pytest`, or install it into the project environment.'
 			: 'Tests: pytest is not installed; install it into the project environment before running tests.');
+	}
+	if (!works('docker')) {
+		notes.push('Docker: not usable here. Build and run apps without it, with SQLite as the database.');
 	}
 	return notes;
 }
@@ -343,6 +361,38 @@ export function runtimesForPrompt(report: RuntimeReport): Record<string, unknown
 		package_managers: report.packageManagers,
 		notes: report.notes
 	};
+}
+
+/** Failures that stop an app from being built or shown, and the way past each one. */
+const BUILD_FAILURES: Array<{ pattern: RegExp; hint: string }> = [
+	{
+		pattern: /docker_?engine|docker daemon|docker API at/i,
+		hint: 'Docker\'s engine is not running, so no docker command can work now. Do not retry. Run the app directly on this PC instead, with SQLite as the database, unless the user asked for Docker; then ask them to start Docker Desktop.'
+	},
+	{
+		pattern: /\bERESOLVE\b/,
+		hint: 'Two packages need different versions of the same dependency. Read which ones are named above, set versions in package.json that work together (usually the older major version of the package that others depend on), then install again.'
+	},
+	{
+		pattern: /gyp ERR!|node-gyp|Microsoft Visual C\+\+ .*is required|Failed building wheel/i,
+		hint: 'A package had to be compiled and this PC could not do it. Replace it with one that needs no compiler (for SQLite: node:sqlite in Node 22.13+, or Python\'s sqlite3) instead of installing build tools.'
+	},
+	{
+		pattern: /\bEADDRINUSE\b|address already in use|port \d+ is (?:already )?in use/i,
+		hint: 'The port is taken. If one of your own background commands holds it, stop that one with stop_command; otherwise use another port and update every place that names it. Do not stop programs you did not start.'
+	},
+	{
+		pattern: /ECONNREFUSED [^\n]*:(?:5432|3306|27017|6379)\b|could not connect to server|Connection refused[^\n]*(?:5432|3306|27017|6379)/i,
+		hint: 'No database server is running at that address. Unless the user asked for this database, use SQLite in a local file, which needs no server.'
+	}
+];
+
+/** Advice for a failed command: a missing program, or a known build failure. */
+export function failureHint(command: string, output: string, exitCode: number | null, report: RuntimeReport | undefined): string | undefined {
+	if (exitCode === 0) {
+		return undefined;
+	}
+	return BUILD_FAILURES.find((f) => f.pattern.test(output))?.hint ?? notFoundHint(command, output, exitCode, report);
 }
 
 const NOT_FOUND = /command not found|is not recognized as (?:the name of a cmdlet|an internal or external command)|was not found; run without arguments to install from the Microsoft Store|Unable to create process using|No module named|cannot find the path specified/i;
